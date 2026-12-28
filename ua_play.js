@@ -1,13 +1,20 @@
 (function () {
     'use strict';
 
+    // Список проксі для обходу CORS (перебираються автоматично при помилці)
+    var PROXIES = [
+        '', // Прямий запит (працює в Android-додатку Lampa без проксі)
+        'https://corsproxy.io/?',
+        'https://api.allorigins.win/raw?url=',
+        'https://api.codetabs.com/v1/proxy?quest='
+    ];
+
     var CONFIG = {
-        proxy: 'https://cors.lampa.stream/',
         sources: {
             uakino: {
                 title: 'UAkino',
                 url: 'https://uakino.me',
-                searchPath: '/index.php?do=search'
+                searchPath: '/index.php?do=search&subaction=search&story='
             },
             dniprofilm: {
                 title: 'DniproFilm',
@@ -22,7 +29,7 @@
             eneyida: {
                 title: 'Eneyida (Енеїда)',
                 url: 'https://eneyida.tv',
-                searchPath: '/index.php?do=search'
+                searchPath: '/index.php?do=search&subaction=search&story='
             },
             uaserials: {
                 title: 'UASerials',
@@ -32,7 +39,7 @@
             kinoukr: {
                 title: 'KinoUkr',
                 url: 'https://kinoukr.com',
-                searchPath: '/index.php?do=search'
+                searchPath: '/index.php?do=search&subaction=search&story='
             }
         }
     };
@@ -45,6 +52,30 @@
 
         var results = [];
         var active_source = 'uakino';
+
+        // Універсальний завантажувач HTML із перебором проксі та dataType: 'text'
+        function fetchHtml(targetUrl, onSuccess, onError, proxyIndex) {
+            proxyIndex = proxyIndex || 0;
+            if (proxyIndex >= PROXIES.length) {
+                if (onError) onError();
+                return;
+            }
+
+            var proxy = PROXIES[proxyIndex];
+            var finalUrl = proxy ? proxy + encodeURIComponent(targetUrl) : targetUrl;
+
+            network.silent(finalUrl, function (html) {
+                if (html && typeof html === 'string' && html.length > 200) {
+                    onSuccess(html);
+                } else {
+                    fetchHtml(targetUrl, onSuccess, onError, proxyIndex + 1);
+                }
+            }, function () {
+                fetchHtml(targetUrl, onSuccess, onError, proxyIndex + 1);
+            }, false, {
+                dataType: 'text'
+            });
+        }
 
         this.create = function () {
             var _this = this;
@@ -83,79 +114,63 @@
         };
 
         this.search = function () {
+            var _this = this;
+            var src = CONFIG.sources[active_source];
+
             scroll.clear();
-            scroll.append(Lampa.Template.get('empty', { title: 'Пошук на ' + CONFIG.sources[active_source].title + '...' }));
+            scroll.append(Lampa.Template.get('empty', { title: 'Пошук на ' + src.title + '...', descr: 'Зачекайте, йде з\'єднання' }));
 
             var query = object.movie.title || object.movie.original_title;
+            var targetUrl = src.url + src.searchPath + encodeURIComponent(query);
 
-            switch (active_source) {
-                case 'uakino':
-                    this.searchDLEPost('uakino', query, '.movie-item', '.movie-title');
-                    break;
-                case 'dniprofilm':
-                    this.searchDLEGet('dniprofilm', query, '.short-item', '.short-title');
-                    break;
-                case 'eneyida':
-                    this.searchDLEPost('eneyida', query, '.short', '.short_title');
-                    break;
-                case 'kinoukr':
-                    this.searchDLEPost('kinoukr', query, '.short-item', '.short-title');
-                    break;
-                case 'uaflix':
-                    this.searchDLEGet('uaflix', query, '.sres-wrap', '.sres-title');
-                    break;
-                case 'uaserials':
-                    this.searchDLEGet('uaserials', query, '.short-item', '.th-title');
-                    break;
-            }
-        };
-
-        this.searchDLEPost = function (sourceKey, query, cardSelector, titleSelector) {
-            var _this = this;
-            var src = CONFIG.sources[sourceKey];
-            var url = CONFIG.proxy + src.url + src.searchPath;
-            var postData = {
-                do: 'search',
-                subaction: 'search',
-                story: query
-            };
-
-            network.silent(url, function (html) {
-                _this.parseSearchResults(html, src.url, src.title, cardSelector, titleSelector);
+            fetchHtml(targetUrl, function (html) {
+                _this.parseSearchResults(html, src.url, src.title);
             }, function () {
-                _this.showError('Помилка з\'єднання з ' + src.title);
-            }, postData);
-        };
-
-        this.searchDLEGet = function (sourceKey, query, cardSelector, titleSelector) {
-            var _this = this;
-            var src = CONFIG.sources[sourceKey];
-            var url = CONFIG.proxy + src.url + src.searchPath + encodeURIComponent(query);
-
-            network.silent(url, function (html) {
-                _this.parseSearchResults(html, src.url, src.title, cardSelector, titleSelector);
-            }, function () {
-                _this.showError('Помилка з\'єднання з ' + src.title);
+                _this.showError('Не вдалося підключитися до ' + src.title);
             });
         };
 
-        this.parseSearchResults = function (html, baseUrl, sourceTitle, cardSelector, titleSelector) {
+        // Універсальний парсер карток для українських DLE-сайтів
+        this.parseSearchResults = function (html, baseUrl, sourceTitle) {
             var parser = new DOMParser();
             var doc = parser.parseFromString(html, 'text/html');
-            var items = doc.querySelectorAll(cardSelector);
+
+            var cardSelectors = ['.movie-item', '.short-item', '.short', '.sres-wrap', 'article'];
+            var titleSelectors = ['.movie-title', '.short-title', '.short_title', '.sres-title', '.th-title', 'h2', 'h3', 'a'];
+
+            var items = [];
+            for (var i = 0; i < cardSelectors.length; i++) {
+                var found = doc.querySelectorAll(cardSelectors[i]);
+                if (found.length > 0) {
+                    items = found;
+                    break;
+                }
+            }
 
             results = [];
             items.forEach(function (item) {
-                var titleEl = item.querySelector(titleSelector);
                 var linkEl = item.tagName === 'A' ? item : item.querySelector('a');
-                
-                if (titleEl && linkEl) {
-                    var href = linkEl.getAttribute('href');
-                    if (href && !href.startsWith('http')) {
-                        href = baseUrl + (href.startsWith('/') ? '' : '/') + href;
+                if (!linkEl) return;
+
+                var href = linkEl.getAttribute('href');
+                if (!href || href === '#' || href.indexOf('javascript:') === 0) return;
+
+                if (!href.startsWith('http')) {
+                    href = baseUrl + (href.startsWith('/') ? '' : '/') + href;
+                }
+
+                var titleText = '';
+                for (var j = 0; j < titleSelectors.length; j++) {
+                    var tEl = item.querySelector(titleSelectors[j]);
+                    if (tEl && tEl.textContent.trim().length > 1) {
+                        titleText = tEl.textContent.trim();
+                        break;
                     }
+                }
+
+                if (titleText && href) {
                     results.push({
-                        title: titleEl.textContent.trim(),
+                        title: titleText,
                         url: href,
                         voice: 'Українська (' + sourceTitle + ')'
                     });
@@ -169,16 +184,15 @@
             var _this = this;
             Lampa.Noty.show('Пошук українського потоку...');
 
-            network.silent(CONFIG.proxy + pageUrl, function (html) {
-                var iframeMatch = html.match(/<iframe[^>]+src=["']([^"']+(?:ashdi|tortuga|booba|eneyida|zetvideo|dniprofilm)[^"']+)["']/i);
+            fetchHtml(pageUrl, function (html) {
+                var iframeMatch = html.match(/<iframe[^>]+src=["']([^"']+(?:ashdi|tortuga|booba|eneyida|zetvideo|dniprofilm|player)[^"']+)["']/i);
 
                 if (iframeMatch && iframeMatch[1]) {
                     var playerUrl = iframeMatch[1];
                     if (playerUrl.startsWith('//')) playerUrl = 'https:' + playerUrl;
 
-                    network.silent(CONFIG.proxy + playerUrl, function (playerHtml) {
+                    fetchHtml(playerUrl, function (playerHtml) {
                         var m3u8Match = playerHtml.match(/file:\s*["']([^"']+\.m3u8[^"']*)["']/);
-                        
                         if (m3u8Match && m3u8Match[1]) {
                             Lampa.Player.play({
                                 url: m3u8Match[1],
@@ -193,17 +207,15 @@
                                 var playlist = JSON.parse(playlistMatch[1]);
                                 _this.openPlaylistModal(playlist, title);
                                 return;
-                            } catch (e) {
-                                console.error('Помилка парсингу плейлиста:', e);
-                            }
+                            } catch (e) {}
                         }
 
-                        _this.showError('Не вдалося витягти відеопотік із плеєра');
+                        _this.showError('Потік m3u8 не знайдено у плеєрі');
                     }, function () {
                         _this.showError('Плеєр заблокував запит');
                     });
                 } else {
-                    _this.showError('Український плеєр на сторінці не знайдено');
+                    _this.showError('Плеєр на сторінці фільму не знайдено');
                 }
             }, function () {
                 _this.showError('Не вдалося завантажити сторінку релізу');
@@ -255,7 +267,7 @@
             scroll.clear();
 
             if (results.length === 0) {
-                scroll.append(Lampa.Template.get('empty', { title: 'Нічого не знайдено на ' + CONFIG.sources[active_source].title }));
+                scroll.append(Lampa.Template.get('empty', { title: 'Нічого не знайдено на ' + CONFIG.sources[active_source].title, descr: 'Спробуйте інше джерело у фільтрі' }));
                 return;
             }
 
@@ -276,7 +288,7 @@
 
         this.showError = function (msg) {
             scroll.clear();
-            scroll.append(Lampa.Template.get('empty', { title: msg }));
+            scroll.append(Lampa.Template.get('empty', { title: msg, descr: '' }));
         };
 
         this.start = function () {
