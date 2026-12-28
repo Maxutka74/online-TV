@@ -1,7 +1,6 @@
 (function () {
     'use strict';
 
-    // Актуальні дзеркала (за потреби оновлюються тут)
     var CONFIG = {
         proxy: 'https://cors.lampa.stream/',
         sources: {
@@ -47,7 +46,7 @@
         var results = [];
         var active_source = 'uakino';
 
-        this.initialize = function () {
+        this.create = function () {
             var _this = this;
 
             var sourceItems = Object.keys(CONFIG.sources).map(function (key) {
@@ -79,6 +78,8 @@
             files.appendHead(filter.render());
 
             this.search();
+
+            return this.render();
         };
 
         this.search = function () {
@@ -147,7 +148,7 @@
             items.forEach(function (item) {
                 var titleEl = item.querySelector(titleSelector);
                 var linkEl = item.tagName === 'A' ? item : item.querySelector('a');
-                
+
                 if (titleEl && linkEl) {
                     var href = linkEl.getAttribute('href');
                     if (href && !href.startsWith('http')) {
@@ -177,7 +178,7 @@
 
                     network.silent(CONFIG.proxy + playerUrl, function (playerHtml) {
                         var m3u8Match = playerHtml.match(/file:\s*["']([^"']+\.m3u8[^"']*)["']/);
-                        
+
                         if (m3u8Match && m3u8Match[1]) {
                             Lampa.Player.play({
                                 url: m3u8Match[1],
@@ -278,6 +279,37 @@
             scroll.append(Lampa.Template.get('empty', { title: msg }));
         };
 
+        this.start = function () {
+            Lampa.Controller.add('content', {
+                toggle: function () {
+                    Lampa.Controller.collectionSet(scroll.render());
+                    Lampa.Controller.collectionFocus(false, scroll.render());
+                },
+                left: function () {
+                    if (Navigator.canmove('left')) Navigator.move('left');
+                    else Lampa.Controller.toggle('menu');
+                },
+                right: function () {
+                    Navigator.move('right');
+                },
+                up: function () {
+                    if (Navigator.canmove('up')) Navigator.move('up');
+                    else Lampa.Controller.toggle('head');
+                },
+                down: function () {
+                    Navigator.move('down');
+                },
+                back: function () {
+                    Lampa.Activity.backward();
+                }
+            });
+
+            Lampa.Controller.toggle('content');
+        };
+
+        this.pause = function () {};
+        this.stop = function () {};
+
         this.render = function () {
             return files.render();
         };
@@ -296,7 +328,6 @@
 
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite') {
-                // Синьо-жовтий щит із Тризубом
                 var uaIcon = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none">' +
                     '<path d="M4 3C4 2.44772 4.44772 2 5 2H19C19.5523 2 20 2.44772 20 3V11H4V3Z" fill="#0057B7"/>' +
                     '<path d="M4 11H20V13.5C20 17.8 16.5 20.8 12 22C7.5 20.8 4 17.8 4 13.5V11Z" fill="#FFD700"/>' +
